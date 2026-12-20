@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESO Owned Sets Dashboard</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        eso: {
+                            bg: '#121212',
+                            card: '#1e1e1e',
+                            border: '#333333',
+                            mythic: '#ff6600',    // Darkish bright orange (Rank 6)
+                            legendary: '#cca300', // Gold (Rank 5)
+                            epic: '#a335ee',      // Purple (Rank 4)
+                            superior: '#0070dd',  // Blue (Rank 3)
+                            fine: '#1eff00',      // Green (Rank 2)
+                            normal: '#ffffff',    // White (Rank 1)
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- html2canvas for Image Export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <!-- Local JS Logic -->
+    <script src="js/data.js"></script>
+    <script src="js/parser.js"></script>
+
+    <style>
+        body {
+            background-color: #121212;
+            color: #e0e0e0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            /* Prevent body scroll, handled by individual panes */
+        }
+
+        .masonry {
+            column-count: 1;
+            column-gap: 1.5rem;
+        }
+
+        @media (min-width: 768px) {
+            .masonry {
+                column-count: 1;
+                /* Adjusting for center pane sizing */
+            }
+        }
+
+        @media (min-width: 1024px) {
+            .masonry {
+                column-count: 2;
+            }
+        }
+
+        @media (min-width: 1536px) {
+            .masonry {
+                column-count: 3;
+            }
+        }
+
+        .masonry-item {
+            break-inside: avoid;
+            margin-bottom: 1.5rem;
+        }
+
+        /* Custom scrollbar for webkit */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #1e1e1e;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #444;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #666;
+        }
+
+        /* App Layout */
+        .app-layout {
+            display: grid;
+            grid-template-columns: 300px 1fr 300px;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        .pane {
+            height: 100%;
+            overflow-y: auto;
+            border-right: 1px solid #333333;
+        }
+
+        .pane.right {
+            border-right: none;
+            border-left: 1px solid #333333;
+        }
+
+        .dropzone {
+            border: 2px dashed #444;
+            transition: all 0.3s ease;
+        }
+
+        .dropzone.drag-active {
+            border-color: #cca300;
+            background-color: rgba(204, 163, 0, 0.05);
+        }
+    </style>
+</head>
+
+<body class="min-h-screen text-gray-200">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        const getColorClass = (quality) => {
+            switch (quality) {
+                case 'Mythic': return 'text-eso-mythic font-bold drop-shadow-sm';
+                case 'Legendary': return 'text-eso-legendary font-bold';
+                case 'Epic': return 'text-eso-epic font-semibold';
+                case 'Superior': return 'text-eso-superior';
+                case 'Fine': return 'text-eso-fine';
+                default: return 'text-eso-normal';
+            }
+        };
+
+        const getColorHex = (quality) => {
+            switch (quality) {
+                case 'Mythic': return '#ff6600';
+                case 'Legendary': return '#cca300';
+                case 'Epic': return '#a335ee';
+                case 'Superior': return '#0070dd';
+                case 'Fine': return '#1eff00';
+                default: return '#ffffff';
+            }
+        };
+
+        // Sample data: a real IIfA.lua served next to index.html. It is not in the git repo,
+        // so a fresh clone needs its own copy for the sample button to work.
+        const SAMPLE = { url: 'IIfA.lua', account: '@Lexalious', server: 'EU' };
+
+        const App = () => {
+            const [luaContent, setLuaContent] = useState(null);
+            const [fileName, setFileName] = useState('');
+            const [sets, setSets] = useState(null);
+
+            // Characters State
+            const [charMap, setCharMap] = useState({});
+            const [selectedCharacter, setSelectedCharacter] = useState(null);
+            const [rightPaneView, setRightPaneView] = useState('blacklist'); // 'blacklist' or 'characters'
+
+            // Blacklist State
+            const [blacklist, setBlacklist] = useState([]);
+            const [newBlacklistItem, setNewBlacklistItem] = useState('');
+
+            // Drag and Drop State
+            const [isDragging, setIsDragging] = useState(false);
+
+            // Account Filter State
+            const [accountFilter, setAccountFilter] = useState('');
+            const [accountFound, setAccountFound] = useState(null);
+
+            // Server Filter State
+            const [serverFilter, setServerFilter] = useState('EU');
+
+            // Sample Data State
+            const [isSample, setIsSample] = useState(false);
+            const [isLoadingSample, setIsLoadingSample] = useState(false);
+            const [sampleError, setSampleError] = useState('');
+            const loadIdRef = useRef(0); // Lets a newer load supersede one still in flight
+
+            const [isParsing, setIsParsing] = useState(false);
+            const [isExporting, setIsExporting] = useState(false);
+            const [qualityFilter, setQualityFilter] = useState(null);
+
+            // Tooltip State
+            const [hoveredPiece, setHoveredPiece] = useState(null);
+            const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+
+            // Initialization: load blacklist from local storage or defaults
+            useEffect(() => {
+                const storedBlacklist = localStorage.getItem('eso_blacklist');
+                if (storedBlacklist) {
+                    try {
+                        setBlacklist(JSON.parse(storedBlacklist));
+                    } catch (e) {
+                        setBlacklist(window.DEFAULT_BLACKLIST || []);
+                    }
+                } else {
+                    setBlacklist(window.DEFAULT_BLACKLIST || []);
+                }
+
+                const storedAccount = localStorage.getItem('eso_account_filter');
+                if (storedAccount) {
+                    setAccountFilter(storedAccount);
+                }
+
+                const storedServer = localStorage.getItem('eso_server_filter');
+                if (storedServer) {
+                    setServerFilter(storedServer);
+                }
+            }, []);
+
+            // Whenever luaContent or Blacklist changes, re-run the parser with debounce and Web Worker
+            useEffect(() => {
+                if (!luaContent || accountFilter.trim() === '') {
+                    setSets(null);
+                    setCharMap({});
+                    setAccountFound(null);
+                    setIsParsing(false);
+                    return;
+                }
+                setIsParsing(true);
+                // Immediately clear the old data so the UI snaps into the spinner state instead of holding stale text
+                setSets(null);
+                setCharMap({});
+                setAccountFound(null);
+                setQualityFilter(null);
+
+                const timeoutId = setTimeout(() => {
+                    let worker;
+                    try {
+                        if (window.initESOParserWorker) {
+                            const workerCode = `
+                                const ESO_SETS = ${JSON.stringify(window.ESO_SETS)};
+                                (${window.initESOParserWorker.toString()})();
+                            `;
+                            const blob = new Blob([workerCode], { type: 'application/javascript' });
+                            worker = new Worker(URL.createObjectURL(blob));
+                        } else {
+                            // Fallback if not loaded
+                            worker = new Worker('js/parser.js');
+                        }
+                    } catch (e) {
+                        setIsParsing(false);
+                        alert("Failed to initialize background worker. Try using a local server! Error: " + e.message);
+                        return;
+                    }
+
+                    worker.postMessage({
+                        action: 'PARSE_LUA',
+                        payload: {
+                            luaContent,
+                            blacklist,
+                            accountFilter,
+                            serverFilter,
+                            esoSets: window.ESO_SETS
+                        }
+                    });
+
+                    worker.onmessage = (e) => {
+                        setIsParsing(false);
+                        const { status, data, message } = e.data;
+                        if (status === 'SUCCESS') {
+                            setSets(data.matchedSets);
+                            setCharMap(data.charMap || {});
+                            // If selected character no longer exists in charMap, deselect it
+                            if (selectedCharacter && (!data.charMap || !Object.values(data.charMap).includes(selectedCharacter))) {
+                                setSelectedCharacter(null);
+                            }
+                            setAccountFound(true);
+                        } else {
+                            if (message === "AccountNotFound") {
+                                setAccountFound(false);
+                                setSets(null);
+                                setCharMap({});
+                            } else {
+                                alert("Error parsing file: " + message);
+                            }
+                        }
+                        worker.terminate();
+                    };
+
+                    worker.onerror = (err) => {
+                        setIsParsing(false);
+                        alert("Worker Error: " + err.message);
+                        worker.terminate();
+                    };
+                }, 500); // 500ms typing debounce
+
+                return () => clearTimeout(timeoutId);
+
+            }, [luaContent, blacklist, accountFilter, serverFilter]);
+
+            const exportToImage = async () => {
+                const node = document.getElementById('results-container');
+                if (!node) return;
+
+                setIsExporting(true);
+                // Allow React to flush the 'isExporting' state to DOM (to show the Stats UI internally) before capturing
+                await new Promise(r => setTimeout(r, 100));
+
+                try {
+                    const canvas = await html2canvas(node, {
+                        scale: 2, // High resolution
+                        backgroundColor: '#121212',
+                        useCORS: true,
+                        logging: false
+                    });
+
+                    const dataUrl = canvas.toDataURL('image/png');
+                    const link = document.createElement('a');
+                    link.download = `ESO_Sets_${accountFilter}_${serverFilter}.png`;
+                    link.href = dataUrl;
+                    link.click();
+                } catch (error) {
+                    console.error("Export failed:", error);
+                    alert("Failed to generate image. Please try again.");
+                } finally {
+                    setIsExporting(false);
+                }
+            };
+
+            // Save blacklist to local storage whenever it changes
+            useEffect(() => {
+                if (blacklist.length > 0 || localStorage.getItem('eso_blacklist')) {
+                    localStorage.setItem('eso_blacklist', JSON.stringify(blacklist));
+                }
+            }, [blacklist]);
+
+            // Save account filter to local storage whenever it changes (never the sample's)
+            useEffect(() => {
+                if (isSample) return;
+                if (accountFilter !== '' || localStorage.getItem('eso_account_filter')) {
+                    localStorage.setItem('eso_account_filter', accountFilter);
+                }
+            }, [accountFilter]);
+
+            // Save server filter to local storage whenever it changes (never the sample's)
+            useEffect(() => {
+                if (isSample) return;
+                localStorage.setItem('eso_server_filter', serverFilter);
+            }, [serverFilter]);
+
+            // Sample Data Handlers
+            const loadSample = async () => {
+                const loadId = ++loadIdRef.current;
+                setSampleError('');
+                setIsLoadingSample(true);
+                try {
+                    const res = await fetch(SAMPLE.url);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const text = await res.text();
+                    if (loadId !== loadIdRef.current) return;
+
+                    setIsSample(true);
+                    setSelectedCharacter(null);
+                    setAccountFilter(SAMPLE.account);
+                    setServerFilter(SAMPLE.server);
+                    setFileName('Sample data');
+                    setLuaContent(text);
+                } catch (e) {
+                    if (loadId !== loadIdRef.current) return;
+                    console.error("Sample load failed:", e);
+                    setSampleError('Could not load the sample data. Please try again later.');
+                } finally {
+                    if (loadId === loadIdRef.current) setIsLoadingSample(false);
+                }
+            };
+
+            // Clears the sample and restores the visitor's own saved account and server
+            const exitSample = () => {
+                setIsSample(false);
+                setSelectedCharacter(null);
+                setLuaContent(null);
+                setFileName('');
+                setAccountFilter(localStorage.getItem('eso_account_filter') || '');
+                setServerFilter(localStorage.getItem('eso_server_filter') || 'EU');
+            };
+
+            // File Handlers
+            const handleFile = (file) => {
+                if (!file) return;
+                const loadId = ++loadIdRef.current;
+                setIsLoadingSample(false);
+                setSampleError('');
+                if (isSample) exitSample();
+                setFileName(file.name);
+
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    if (loadId === loadIdRef.current) setLuaContent(e.target.result);
+                };
+                reader.readAsText(file);
+            };
+
+            const onDragOver = (e) => {
+                e.preventDefault();
+                setIsDragging(true);
+            };
+
+            const onDragLeave = (e) => {
+                e.preventDefault();
+                setIsDragging(false);
+            };
+
+            const onDrop = (e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleFile(e.dataTransfer.files[0]);
+                    e.dataTransfer.clearData();
+                }
+            };
+
+            const onFileInput = (e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                    handleFile(e.target.files[0]);
+                }
+                e.target.value = ''; // Allow picking the same file again
+            };
+
+            // Blacklist Handlers
+            const addBlacklistItem = (e) => {
+                e.preventDefault();
+                const trimmed = newBlacklistItem.trim();
+                if (trimmed && !blacklist.includes(trimmed)) {
+                    setBlacklist([...blacklist, trimmed]);
+                    setNewBlacklistItem('');
+                }
+            };
+
+            const removeBlacklistItem = (keyword) => {
+                setBlacklist(blacklist.filter(item => item !== keyword));
+            };
+
+            // Stats
+            const stats = useMemo(() => {
+                if (!sets) return { totalSets: 0, totalPieces: 0, mythic: 0, gold: 0, purple: 0, blue: 0, etc: 0 };
+
+                let count = {
+                    totalSets: Object.keys(sets).length,
+                    totalPieces: 0,
+                    mythic: 0,
+                    gold: 0,
+                    purple: 0,
+                    blue: 0,
+                    etc: 0
+                };
+
+                Object.values(sets).forEach(pieces => {
+                    count.totalPieces += pieces.length;
+                    pieces.forEach(p => {
+                        if (p.quality === 'Mythic') count.mythic++;
+                        else if (p.quality === 'Legendary') count.gold++;
+                        else if (p.quality === 'Epic') count.purple++;
+                        else if (p.quality === 'Superior') count.blue++;
+                        else count.etc++;
+                    });
+                });
+
+                return count;
+            }, [sets]);
+
+            const filteredSets = useMemo(() => {
+                if (!sets) return null;
+
+                const result = {};
+                for (const [setName, pieces] of Object.entries(sets)) {
+                    const matchedPieces = pieces.filter(p => {
+                        // 1. Check Character filter
+                        if (selectedCharacter) {
+                            // p.location is a string like "CharName, Housing / Storage"
+                            if (!p.location || !p.location.includes(selectedCharacter)) {
+                                return false;
+                            }
+                        }
+
+                        // 2. Check Quality filter
+                        if (qualityFilter) {
+                            if (qualityFilter === 'Other') {
+                                return !['Mythic', 'Legendary', 'Epic', 'Superior'].includes(p.quality);
+                            }
+                            return p.quality === qualityFilter;
+                        }
+
+                        return true;
+                    });
+                    if (matchedPieces.length > 0) {
+                        result[setName] = matchedPieces;
+                    }
+                }
+                return result;
+            }, [sets, qualityFilter, selectedCharacter]);
+
+            const sortedSetNames = Object.keys(filteredSets || {}).sort();
+
+            const toggleQualityFilter = (quality) => {
+                if (isExporting) return;
+                setQualityFilter(prev => prev === quality ? null : quality);
+            };
+
+            const getStatRowClass = (quality) => {
+                const base = "flex justify-between items-center text-sm p-1.5 -mx-1.5 rounded transition-colors";
+                if (isExporting) return base; // disable interactive styles during export
+
+                const interactiveBase = `${base} cursor-pointer hover:bg-white/5`;
+                if (!qualityFilter) return interactiveBase;
+                if (qualityFilter === quality) return `${interactiveBase} bg-white/10 shadow-inner`;
+                return `${interactiveBase} opacity-40 grayscale`;
+            };
+
+            const renderStats = (isExportContext) => {
+                if (!sets) return null;
+                return (
+                    <div className={`pt-6 border-t border-eso-border flex-shrink-0 w-full ${isExportContext ? 'mb-8 px-4 max-w-2xl mx-auto' : 'mt-6'}`}>
+                        <h2 className="text-xl font-bold mb-4 text-white pb-3">
+                            <i className="fas fa-chart-pie mr-2 text-eso-epic"></i> Statistics
+                        </h2>
+
+                        <div className="grid grid-cols-2 gap-4 mb-4">
+                            <div className="bg-black/20 p-3 rounded border border-gray-800 text-center flex flex-col justify-center">
+                                <div className="text-gray-500 text-[10px] uppercase font-bold tracking-wider mb-1">Total Sets</div>
+                                <div className="text-2xl font-black text-white leading-none">{stats.totalSets}</div>
+                            </div>
+                            <div className="bg-black/20 p-3 rounded border border-gray-800 text-center flex flex-col justify-center">
+                                <div className="text-gray-500 text-[10px] uppercase font-bold tracking-wider mb-1">Total Pieces</div>
+                                <div className="text-2xl font-black text-white leading-none">{stats.totalPieces}</div>
+                            </div>
+                        </div>
+
+                        <div className="space-y-1 bg-black/20 p-4 rounded border border-gray-800">
+                            <div className={getStatRowClass('Mythic')} onClick={() => toggleQualityFilter('Mythic')}>
+                                <span className="text-eso-mythic font-semibold flex items-center">
+                                    <span className="w-2 h-2 rounded-full bg-eso-mythic mr-2"></span>Mythic
+                                </span>
+                                <span className="font-mono text-gray-300">{stats.mythic}</span>
+                            </div>
+                            <div className={getStatRowClass('Legendary')} onClick={() => toggleQualityFilter('Legendary')}>
+                                <span className="text-eso-legendary font-semibold flex items-center">
+                                    <span className="w-2 h-2 rounded-full bg-eso-legendary mr-2"></span>Legendary
+                                </span>
+                                <span className="font-mono text-gray-300">{stats.gold}</span>
+                            </div>
+                            <div className={getStatRowClass('Epic')} onClick={() => toggleQualityFilter('Epic')}>
+                                <span className="text-eso-epic font-semibold flex items-center">
+                                    <span className="w-2 h-2 rounded-full bg-eso-epic mr-2"></span>Epic
+                                </span>
+                                <span className="font-mono text-gray-300">{stats.purple}</span>
+                            </div>
+                            <div className={getStatRowClass('Superior')} onClick={() => toggleQualityFilter('Superior')}>
+                                <span className="text-eso-superior font-semibold flex items-center">
+                                    <span className="w-2 h-2 rounded-full bg-eso-superior mr-2"></span>Superior
+                                </span>
+                                <span className="font-mono text-gray-300">{stats.blue}</span>
+                            </div>
+                            <div className={getStatRowClass('Other')} onClick={() => toggleQualityFilter('Other')}>
+                                <span className="text-gray-400 font-semibold flex items-center">
+                                    <span className="w-2 h-2 rounded-full bg-gray-500 mr-2"></span>Other
+                                </span>
+                                <span className="font-mono text-gray-300">{stats.etc}</span>
+                            </div>
+
+                            <div className="mt-4 pt-4 border-t border-gray-800 h-2 w-full rounded flex overflow-hidden opacity-90">
+                                <div style={{ width: `${(stats.mythic / stats.totalPieces) * 100}%` }} className="bg-eso-mythic" title={`Mythic: ${stats.mythic}`}></div>
+                                <div style={{ width: `${(stats.gold / stats.totalPieces) * 100}%` }} className="bg-eso-legendary" title={`Legendary: ${stats.gold}`}></div>
+                                <div style={{ width: `${(stats.purple / stats.totalPieces) * 100}%` }} className="bg-eso-epic" title={`Epic: ${stats.purple}`}></div>
+                                <div style={{ width: `${(stats.blue / stats.totalPieces) * 100}%` }} className="bg-eso-superior" title={`Superior: ${stats.blue}`}></div>
+                                <div style={{ width: `${(stats.etc / stats.totalPieces) * 100}%` }} className="bg-gray-500" title={`Other: ${stats.etc}`}></div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const renderSampleButton = (extraClass = '') => (
+                <div className={extraClass}>
+                    <button
+                        type="button"
+                        onClick={loadSample}
+                        disabled={isLoadingSample}
+                        className="w-full bg-eso-card border border-eso-legendary text-eso-legendary hover:bg-eso-legendary hover:text-black disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-sm px-4 py-2 rounded transition-colors"
+                    >
+                        <i className={`fas ${isLoadingSample ? 'fa-spinner fa-spin' : 'fa-flask'} mr-2`}></i>
+                        {isLoadingSample ? 'Loading sample...' : 'Try with sample data'}
+                    </button>
+                    {sampleError && <p className="text-xs text-red-400 mt-2" role="alert">{sampleError}</p>}
+                </div>
+            );
+
+            return (
+                <div className="app-layout text-gray-200">
+                
+                    {/* Floating Tooltip */}
+                    {hoveredPiece && (
+                        <div 
+                            className="fixed z-50 pointer-events-none bg-eso-card border-2 shadow-2xl rounded p-3 min-w-[250px] shadow-black"
+                            style={{
+                                left: mousePos.x + 15,
+                                // Prevent tooltip from clipping off bottom of screen
+                                top: Math.min(mousePos.y + 15, window.innerHeight - 200),
+                                borderColor: getColorHex(hoveredPiece.quality) || '#333333'
+                            }}
+                        >
+                            <div className={`font-bold text-base mb-1 ${getColorClass(hoveredPiece.quality)} truncate max-w-[300px]`}>
+                                {hoveredPiece.name}
+                            </div>
+                            
+                            <div className="flex flex-col gap-1.5 mt-2 text-xs text-gray-300">
+                                <div className="flex justify-between border-b border-gray-800 pb-1">
+                                    <span className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Level</span>
+                                    <span className="font-semibold text-white">{hoveredPiece.linkDetails?.level || 'Unknown'}</span>
+                                </div>
+                                <div className="pt-1 mt-1">
+                                    <div className="text-gray-500 text-[10px] uppercase font-bold tracking-wider mb-1">
+                                        <i className="fas fa-map-marker-alt mr-1"></i> Location(s)
+                                    </div>
+                                    <div className="font-mono text-eso-epic text-xs break-words whitespace-pre-wrap leading-relaxed">
+                                        {hoveredPiece.location ? hoveredPiece.location.split(', ').map((loc, i) => (
+                                            <div key={i} className="flex items-start mb-0.5">
+                                                <span className="mr-1.5 opacity-70">
+                                                    {loc.toLowerCase().includes('housing') || loc.toLowerCase().includes('bank') ? '🏠' : '👤'}
+                                                </span>
+                                                {loc}
+                                            </div>
+                                        )) : 'Unknown'}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Left Pane: Uploader */}
+                    <div className="pane bg-eso-bg p-6 flex flex-col">
+                        <h2 className="text-xl font-bold mb-6 text-white border-b border-eso-border pb-3">
+                            <i className="fas fa-file-upload mr-2 text-eso-legendary"></i> Data Source
+                        </h2>
+
+                        <div className="mb-6">
+                            <label className="block text-sm font-medium text-gray-300 mb-2">
+                                <i className="fas fa-user-circle mr-1 text-eso-epic"></i> Account Name
+                                {!accountFilter.trim() ? (
+                                    <span className="text-red-400 text-xs ml-1 font-bold">(Required)</span>
+                                ) : accountFound === true ? (
+                                    <span className="text-green-500 text-xs ml-1 font-bold">(Found a match)</span>
+                                ) : accountFound === false ? (
+                                    <span className="text-red-400 text-xs ml-1 font-bold">(Not found in file)</span>
+                                ) : null}
+                            </label>
+                            <input
+                                type="text"
+                                value={accountFilter}
+                                onChange={(e) => setAccountFilter(e.target.value)}
+                                disabled={isSample}
+                                placeholder="@YourUsername"
+                                className="disabled:opacity-60 disabled:cursor-not-allowed w-full bg-black/30 border border-eso-border rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-eso-superior transition-colors"
+                            />
+                            <p className="text-xs text-gray-500 mt-2 leading-relaxed">
+                                If you have multiple accounts in your file, specify which one to load to prevent browser memory crashes.
+                            </p>
+                        </div>
+
+                        <div className="mb-6">
+                            <label className="block text-sm font-medium text-gray-300 mb-2">
+                                <i className="fas fa-globe mr-1 text-eso-epic"></i> Megaserver
+                            </label>
+                            <select
+                                value={serverFilter}
+                                onChange={(e) => setServerFilter(e.target.value)}
+                                disabled={isSample}
+                                className="disabled:opacity-60 disabled:cursor-not-allowed w-full bg-black/30 border border-eso-border rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-eso-superior transition-colors"
+                            >
+                                <option value="EU">European Server (EU)</option>
+                                <option value="NA">North American Server (NA)</option>
+                            </select>
+                        </div>
+
+                        <div
+                            className={`dropzone rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer mb-6 flex-1 ${isDragging ? 'drag-active' : 'bg-eso-card hover:bg-gray-800'}`}
+                            onDragOver={onDragOver}
+                            onDragLeave={onDragLeave}
+                            onDrop={onDrop}
+                            onClick={() => document.getElementById('fileUpload').click()}
+                        >
+                            <input
+                                type="file"
+                                id="fileUpload"
+                                className="hidden"
+                                accept=".lua,.txt"
+                                onChange={onFileInput}
+                            />
+
+                            <i className="fas fa-file-import text-4xl mb-4 text-gray-500"></i>
+                            <p className="text-lg font-semibold mb-2 text-gray-300">Upload IIfA.lua</p>
+                            <p className="text-xs text-gray-500 mb-2 font-mono break-words w-full">Documents/ElderScrollsOnline/live/SavedVariables/IIfA.lua</p>
+                            <p className="text-sm text-gray-500 mb-4">Click to browse or drag and drop your file here.</p>
+
+                            {fileName && (
+                                <div className="mt-4 p-3 bg-black/30 rounded border border-eso-border w-full">
+                                    <div className="text-xs text-gray-400 mb-1">Current File:</div>
+                                    <div className="text-sm font-mono text-eso-superior truncate" title={fileName}>
+                                        <i className="fas fa-file-alt mr-2"></i>{fileName}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {isSample ? (
+                            <div className="mb-6 p-3 rounded border border-eso-legendary text-sm text-gray-300">
+                                <p className="mb-2">
+                                    <i className="fas fa-flask mr-2 text-eso-legendary"></i>You're viewing sample data.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={exitSample}
+                                    className="w-full bg-black/30 border border-eso-border hover:border-gray-500 text-gray-300 hover:text-white px-3 py-1.5 rounded transition-colors"
+                                >
+                                    Exit sample
+                                </button>
+                            </div>
+                        ) : renderSampleButton('mb-6')}
+
+                        <div className="bg-black/20 p-4 rounded text-sm text-gray-400 border border-eso-border">
+                            <i className="fas fa-info-circle mr-1 text-eso-superior"></i>
+                            This is a fully client-side application. Your file never leaves your browser.
+                        </div>
+                    </div>
+
+                    {/* Center Pane: Main Dashboard */}
+                    <div className="pane bg-eso-bg px-6 relative">
+                        <div className="flex justify-between items-end mb-6 border-b border-eso-border pb-4 sticky top-0 bg-eso-bg z-20 pt-6">
+                            <div>
+                                <h1 className="text-3xl font-black tracking-tight text-white mb-1 drop-shadow-lg">
+                                    ESO Sets Tracker
+                                </h1>
+                                <p className="text-gray-400 text-sm">Inventory Database</p>
+                            </div>
+
+                            {/* Share Action */}
+                            {sets && Object.keys(sets).length > 0 && (
+                                <button
+                                    onClick={exportToImage}
+                                    disabled={isExporting}
+                                    className={`bg-eso-card border border-eso-border hover:border-eso-superior text-gray-300 px-4 py-2 rounded shadow transition-all flex items-center gap-2 ${isExporting ? 'opacity-50 cursor-not-allowed' : 'hover:text-white'}`}
+                                >
+                                    {isExporting ? (
+                                        <><i className="fas fa-spinner fa-spin text-eso-epic"></i> Generating...</>
+                                    ) : (
+                                        <><i className="fas fa-camera text-eso-epic"></i> Share as Image</>
+                                    )}
+                                </button>
+                            )}
+                        </div>
+
+                        {!accountFilter.trim() ? (
+                            <div className="flex flex-col items-center justify-center h-[60vh] text-center">
+                                <i className="fas fa-user-lock text-6xl text-eso-mythic mb-6 border-4 border-dashed border-eso-mythic p-8 rounded-full"></i>
+                                <h2 className="text-2xl font-bold text-gray-400 mb-2">Account Name Required</h2>
+                                <p className="text-gray-500 max-w-sm">Please enter your <b>@AccountName</b> in the left panel to prevent your browser from running out of memory when loading multi-account Lua files.</p>
+                                <p className="text-gray-500 text-sm mt-6 mb-2">Just looking around?</p>
+                                {renderSampleButton('w-64')}
+                            </div>
+                        ) : accountFound === false ? (
+                            <div className="flex flex-col items-center justify-center h-[60vh] text-center">
+                                <i className="fas fa-user-times text-6xl text-red-500 mb-6 border-4 border-dashed border-red-500 p-8 rounded-full"></i>
+                                <h2 className="text-2xl font-bold text-gray-400 mb-2">Account Not Found</h2>
+                                <p className="text-gray-500 max-w-sm">We could not find the account <b>{accountFilter}</b> in your uploaded `IIfA.lua` file. Please check your spelling!</p>
+                            </div>
+                        ) : isParsing ? (
+                            <div className="flex flex-col items-center justify-center h-[60vh] text-center">
+                                <i className="fas fa-circle-notch fa-spin text-6xl text-eso-epic mb-6 p-4"></i>
+                                <h2 className="text-2xl font-bold text-gray-400 mb-2">Scanning File...</h2>
+                                <p className="text-gray-500 max-w-sm">This may take a few seconds for very large files. The background worker prevents your browser from freezing.</p>
+                            </div>
+                        ) : !sets ? (
+                            <div className="flex flex-col items-center justify-center h-[60vh] text-center">
+                                <i className="fas fa-box-open text-6xl text-gray-700 mb-6 border-4 border-dashed border-gray-700 p-8 rounded-full"></i>
+                                <h2 className="text-2xl font-bold text-gray-400 mb-2">No Data Loaded</h2>
+                                <p className="text-gray-500 max-w-sm">Please upload your `IIfA.lua` file using the panel on the left to view your saved set pieces.</p>
+                                <p className="text-gray-500 text-sm mt-6 mb-2">Just looking around?</p>
+                                {renderSampleButton('w-64')}
+                            </div>
+                        ) : sortedSetNames.length === 0 ? (
+                            <div className="text-center py-20 text-gray-500 text-xl border border-dashed border-eso-border rounded-xl">
+                                No sets found in the uploaded file.
+                            </div>
+                        ) : (
+                            <div id="results-container" className="pb-20 p-2">
+                                {isExporting && renderStats(true)}
+                                <div className="masonry">
+                                    {sortedSetNames.map(setName => (
+                                        <div key={setName} className="masonry-item bg-eso-card rounded-xl shadow-lg border border-eso-border overflow-hidden hover:border-gray-600 transition-colors">
+                                            <div className="bg-gradient-to-r from-gray-800 to-eso-card p-3 border-b border-eso-border flex justify-between items-center sticky top-0 z-10">
+                                                <h3 className="font-bold text-sm leading-normal flex items-center pr-2" title={setName.replace(' (set)', '')}>
+                                                    {setName.replace(' (set)', '')}
+                                                    <span className="inline-block align-middle text-xs font-normal text-gray-400 ml-2 py-0.5 px-1.5 bg-black/40 rounded">
+                                                        {filteredSets[setName].length}
+                                                    </span>
+                                                </h3>
+                                            </div>
+                                            <div className="p-0">
+                                                <table className="w-full text-xs text-left">
+                                                    <tbody>
+                                                        {filteredSets[setName]
+                                                            .sort((a, b) => a.name.localeCompare(b.name))
+                                                            .map((piece, idx) => (
+                                                                <tr 
+                                                                    key={idx} 
+                                                                    className="border-b border-gray-800 last:border-b-0 hover:bg-white/5 transition-colors cursor-help"
+                                                                    onMouseEnter={(e) => { setHoveredPiece(piece); setMousePos({ x: e.clientX, y: e.clientY }); }}
+                                                                    onMouseMove={(e) => setMousePos({ x: e.clientX, y: e.clientY })}
+                                                                    onMouseLeave={() => setHoveredPiece(null)}
+                                                                >
+                                                                    <td className="px-3 py-1.5 truncate max-w-[150px] align-middle" title={piece.name}>
+                                                                        <div className={`leading-normal ${getColorClass(piece.quality)}`}>
+                                                                            {piece.name}
+                                                                        </div>
+                                                                    </td>
+                                                                    <td className="px-3 py-1.5 w-20 text-right align-middle">
+                                                                        <span className={`inline-block align-middle leading-none text-[10px] uppercase font-bold px-1.5 py-1 rounded-sm bg-black/40 ${getColorClass(piece.quality)}`}>
+                                                                            {piece.quality}
+                                                                        </span>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Right Pane: Blacklist Manager & Statistics */}
+                    <div className="pane right bg-eso-card p-6 flex flex-col">
+                        <div className="flex gap-4 border-b border-eso-border pb-3 mb-4">
+                            <h2 
+                                className={`text-xl font-bold cursor-pointer transition-colors ${rightPaneView === 'blacklist' ? 'text-white' : 'text-gray-500 hover:text-gray-300'}`}
+                                onClick={() => setRightPaneView('blacklist')}
+                            >
+                                <i className={`fas fa-ban mr-2 ${rightPaneView === 'blacklist' ? 'text-red-500' : ''}`}></i> Blacklist
+                            </h2>
+                            <h2 
+                                className={`text-xl font-bold cursor-pointer transition-colors ${rightPaneView === 'characters' ? 'text-white' : 'text-gray-500 hover:text-gray-300'}`}
+                                onClick={() => setRightPaneView('characters')}
+                            >
+                                <i className={`fas fa-users mr-2 ${rightPaneView === 'characters' ? 'text-eso-epic' : ''}`}></i> Characters
+                            </h2>
+                        </div>
+
+                        {rightPaneView === 'blacklist' ? (
+                            <>
+                                <p className="text-xs text-gray-400 mb-6">
+                                    Items containing these keywords will be ignored during parsing. Changes are applied instantly.
+                                </p>
+
+                                <form onSubmit={addBlacklistItem} className="mb-6 flex gap-2">
+                                    <input
+                                        type="text"
+                                        value={newBlacklistItem}
+                                        onChange={(e) => setNewBlacklistItem(e.target.value)}
+                                        placeholder="Add keyword..."
+                                        className="w-full bg-black/30 border border-eso-border rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-eso-superior transition-colors"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={!newBlacklistItem.trim()}
+                                        className="bg-eso-superior hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded transition-colors"
+                                    >
+                                        <i className="fas fa-plus"></i>
+                                    </button>
+                                </form>
+
+                                <div className="flex-1 overflow-y-auto pr-2">
+                                    {blacklist.length === 0 ? (
+                                        <div className="text-center text-gray-500 text-sm py-4 italic">
+                                            No blacklisted items.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {blacklist.sort((a, b) => a.localeCompare(b)).map((keyword) => (
+                                                <div key={keyword} className="flex justify-between items-center bg-black/20 border border-gray-800 rounded px-3 py-2 group hover:border-gray-600 transition-colors">
+                                                    <span className="text-sm font-mono text-gray-300 truncate mr-2" title={keyword}>{keyword}</span>
+                                                    <button
+                                                        onClick={() => removeBlacklistItem(keyword)}
+                                                        className="text-gray-600 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100"
+                                                        title="Remove keyword"
+                                                    >
+                                                        <i className="fas fa-times"></i>
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <p className="text-xs text-gray-400 mb-6">
+                                    Select a character to filter your collected items to show only those stored on that character.
+                                </p>
+
+                                <div className="flex-1 overflow-y-auto pr-2">
+                                    {Object.keys(charMap).length === 0 ? (
+                                        <div className="text-center text-gray-500 text-sm py-4 italic">
+                                            No characters found in data.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {Array.from(new Set(Object.values(charMap)))
+                                                .sort((a, b) => a.localeCompare(b))
+                                                .map((charName) => {
+                                                    const isSelected = selectedCharacter === charName;
+                                                    return (
+                                                        <div 
+                                                            key={charName} 
+                                                            onClick={() => setSelectedCharacter(isSelected ? null : charName)}
+                                                            className={`flex justify-between items-center border rounded px-3 py-2 cursor-pointer transition-colors ${
+                                                                isSelected 
+                                                                    ? 'bg-eso-epic/20 border-eso-epic' 
+                                                                    : 'bg-black/20 border-gray-800 hover:border-gray-600'
+                                                            }`}
+                                                        >
+                                                            <span className={`text-sm font-mono truncate ${isSelected ? 'text-white' : 'text-gray-300'}`} title={charName}>
+                                                                <i className="fas fa-user-circle mr-2 opacity-50"></i>
+                                                                {charName}
+                                                            </span>
+                                                            {isSelected && <i className="fas fa-check text-eso-epic"></i>}
+                                                        </div>
+                                                    );
+                                                })
+                                            }
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        )}
+
+                        {/* Advanced Statistics Section */}
+                        {renderStats(false)}
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+
+</html>

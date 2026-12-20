@@ -1,0 +1,9 @@
+# Personal inventory export (shipped to Netlify as the sample, never committed)
+[Ii][Ii][Ff][Aa]*.lua
+
+# Local-only files
+what i 100% know is published/
+examine.js
+
+# Deploy bundles
+*.zip
